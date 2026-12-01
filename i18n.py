@@ -1,11 +1,11 @@
-"""Texte der Oberfläche auf Englisch und Deutsch.
+"""UI texts in English and German.
 
-Sprache = Systemsprache (Deutsch bei de_*, sonst Englisch); MUSIKECKE_LANG=de|en legt sie fest.
-QML bekommt das Wörterbuch der gewählten Sprache als `tr` (z. B. `tr.nothingPlaying`).
+The language follows the system (German for de_*, English otherwise); MUSIKECKE_LANG=de|en
+overrides it, and the DE | EN switch in the library changes it at runtime.
 """
 import os
 
-from PyQt6.QtCore import QLocale
+from PyQt6.QtCore import QObject, pyqtProperty, pyqtSignal, pyqtSlot, QLocale
 
 TEXTS = {
     "en": {
@@ -64,4 +64,27 @@ def language(env=None, system=None):
     return "de" if lang.lower().startswith("de") else "en"
 
 
-TEXT = TEXTS[language()]
+# Texts of the current language. Updated in place on a switch, so Python code that imported it
+# (player and library messages) always reads the current language.
+TEXT = dict(TEXTS[language()])
+
+
+class Language(QObject):
+    """Current language for QML: `language.texts.nothingPlaying`, `language.set("en")`."""
+
+    changed = pyqtSignal()
+
+    def __init__(self):
+        super().__init__()
+        self._code = language()
+
+    code = pyqtProperty(str, lambda s: s._code, notify=changed)
+    texts = pyqtProperty("QVariantMap", lambda s: TEXT, notify=changed)
+
+    @pyqtSlot(str)
+    def set(self, code):
+        if code in TEXTS and code != self._code:
+            self._code = code
+            TEXT.clear()
+            TEXT.update(TEXTS[code])
+            self.changed.emit()

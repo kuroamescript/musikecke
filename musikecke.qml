@@ -15,13 +15,13 @@ Window {
     screen: Qt.application.screens.find(s => s.name === screenName) || Qt.application.screens[0]
 
     LayerShell.Window.scope: "musikecke"
-    // Angeheftet schwebt die Karte über allen Fenstern (z. B. dem Browser), sonst liegt sie auf dem Desktop
+    // Pinned, the card floats above all windows (e.g. the browser); otherwise it lies on the desktop
     LayerShell.Window.layer: saved.pinned ? LayerShell.Window.LayerTop : LayerShell.Window.LayerBottom
     LayerShell.Window.anchors: LayerShell.Window.AnchorLeft | LayerShell.Window.AnchorRight | LayerShell.Window.AnchorTop | LayerShell.Window.AnchorBottom
     LayerShell.Window.keyboardInteractivity: LayerShell.Window.KeyboardInteractivityOnDemand
     LayerShell.Window.exclusionZone: -1
 
-    // Farben aus MarinKirschbluete; Karte und Bibliothek teilen Fläche, Kante und Linien
+    // Colours of the Marin cherry-blossom theme; card and library share surface, edge and lines
     readonly property color fg: "#ffecf4"
     readonly property color accent: "#ff69a0"
     readonly property color soft: "#ffaacd"
@@ -32,17 +32,18 @@ Window {
 
     function tint(c, alpha) { return Qt.rgba(c.r, c.g, c.b, alpha) }
 
-    // Nur Karte (bzw. offene Bibliothek) nehmen Klicks an; der Rest geht an den Desktop darunter
+    // Only the card (or the open library) takes clicks; everything else goes to the desktop below
     readonly property rect inputArea: showLibrary ? Qt.rect(0, 0, width, height) : Qt.rect(root.x, root.y, root.width, root.height)
     onInputAreaChanged: shell.setInputArea(inputArea)
     readonly property string icons: "file:///usr/share/icons/breeze-dark/actions/22/"
     readonly property string statusIcons: "file:///usr/share/icons/breeze-dark/status/22/"
     property bool showLibrary: false
     property int tab: 0
-    property string album: ""   // Name des geöffneten Albums, "" = normale Liste
+    property string album: ""   // name of the opened album, "" = normal list
+    readonly property var tr: language.texts   // UI texts of the current language
     property bool autoplay: false
 
-    function fmt(sec) {   // Sekunden → m:ss, ab einer Stunde h:mm:ss
+    function fmt(sec) {   // seconds → m:ss, from one hour on h:mm:ss
         const s = Math.floor(sec), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60
         const ss = String(s % 60).padStart(2, "0")
         return h > 0 ? h + ":" + String(m).padStart(2, "0") + ":" + ss : m + ":" + ss
@@ -54,35 +55,36 @@ Window {
     }
 
     function toggleLibrary(open) {
-        console.log("musikecke: Bibliothek", open ? "auf" : "zu")
         showLibrary = open
         if (!open) return
         search.forceActiveFocus()
-        if (library.items.length === 0 && library.status === "") panel.openTab(1)   // leer? gleich die Playlists zeigen
+        if (library.items.length === 0 && library.status === "") panel.openTab(1)   // empty? show the playlists right away
     }
 
-    // Gespeicherte Position der Ecke (~/.config/musikecke/musikecke.conf); -10000 = Standard unten links
+    // Saved state (~/.config/musikecke/musikecke.conf); position -10000 = default bottom left
     Settings {
         id: saved
         property real x: -10000
         property real y: -10000
         property real volume: win.defaultVolume
         property bool pinned: false
+        property string uiLanguage: ""   // "" = system language
     }
     Component.onCompleted: {
         player.volume = saved.volume
-        shell.setInputArea(inputArea)   // onInputAreaChanged meldet den Startwert nicht
+        if (saved.uiLanguage) language.set(saved.uiLanguage)
+        shell.setInputArea(inputArea)   // onInputAreaChanged does not report the initial value
     }
 
-    // Klick auf freien Desktop schließt die Bibliothek (liegt unter Ecke und Bibliothek)
+    // A click on the free desktop closes the library (lies below card and library)
     MouseArea {
         anchors.fill: parent
         enabled: win.showLibrary
         onClicked: win.toggleLibrary(false)
     }
 
-    // Schatten hebt die Karte vom bewegten Wallpaper ab. Eigenes Element statt layer.effect auf der
-    // Karte: so wird er nicht bei jeder Änderung darin (Zeit 5x pro Sekunde) neu gerechnet.
+    // The shadow lifts the card off a moving wallpaper. A separate element instead of layer.effect on
+    // the card, so it is not recomputed on every change inside it (the time updates 5x per second).
     RectangularShadow {
         anchors.fill: root
         radius: root.radius
@@ -91,7 +93,7 @@ Window {
         color: "#a0000000"
     }
 
-    // ---------- Player-Karte: Cover | Titel + Tasten / Zeitleiste ----------
+    // ---------- player card: cover | title + buttons / timeline ----------
     Rectangle {
         id: root
         width: 600
@@ -102,7 +104,7 @@ Window {
         x: saved.x > -10000 ? Math.max(Math.min(saved.x, win.width - width), 0) : 48
         y: saved.y > -10000 ? Math.max(Math.min(saved.y, win.height - height), 0) : win.height - height - 48
 
-        // Karte mit der Maus irgendwohin ziehen (Tasten bleiben klickbar)
+        // drag the card anywhere with the mouse (buttons stay clickable)
         DragHandler {
             id: drag
             cursorShape: Qt.ClosedHandCursor
@@ -116,7 +118,7 @@ Window {
             id: coverBox
             x: 12; y: 12
             width: 72; height: 72
-            Rectangle {   // leerer Zustand und Ladefläche: ruhige Fläche mit Note
+            Rectangle {   // empty and loading state: a calm surface with a note
                 anchors.fill: parent
                 radius: 9
                 color: win.line
@@ -141,14 +143,14 @@ Window {
             }
         }
 
-        Rectangle {   // trennt Bild von Text, wie die Linie zwischen Tasten und Lautstärke
+        Rectangle {   // separates image and text, like the line between buttons and volume
             id: coverDivider
             x: coverBox.x + coverBox.width + 12; y: 16
             width: 1; height: 34
             color: win.line
         }
 
-        // ---------- Titel und Untertitel ----------
+        // ---------- title and subtitle ----------
         Column {
             anchors.left: coverDivider.right; anchors.leftMargin: 14
             anchors.right: controls.left; anchors.rightMargin: 10
@@ -157,7 +159,7 @@ Window {
             Text {
                 width: parent.width
                 text: player.title || tr.nothingPlaying
-                textFormat: Text.PlainText   // Fremddaten: kein HTML auswerten
+                textFormat: Text.PlainText   // external data: never interpret HTML
                 color: win.fg
                 elide: Text.ElideRight
                 font.pixelSize: 16
@@ -166,13 +168,13 @@ Window {
             Text {
                 width: Math.min(implicitWidth, parent.width)
                 text: player.error || (player.available ? player.artist : tr.chooseMusic)
-                textFormat: Text.PlainText   // Fremddaten: kein HTML auswerten
+                textFormat: Text.PlainText   // external data: never interpret HTML
                 color: player.error || !player.available ? win.soft : win.fg
                 opacity: player.error || !player.available ? 1 : 0.72
                 font.underline: hint.containsMouse
                 elide: Text.ElideRight
                 font.pixelSize: 12
-                MouseArea {   // leerer Zustand: Hinweis öffnet die Bibliothek
+                MouseArea {   // empty state: the hint opens the library
                     id: hint
                     anchors.fill: parent
                     anchors.margins: -4
@@ -184,7 +186,7 @@ Window {
             }
         }
 
-        // ---------- Tasten ----------
+        // ---------- buttons ----------
         Row {
             id: controls
             anchors.right: parent.right; anchors.rightMargin: 10
@@ -207,7 +209,7 @@ Window {
             Rectangle { anchors.verticalCenter: parent.verticalCenter; width: 1; height: 22; color: win.line }
             Item { width: 4; height: 1 }
 
-            // Lautstärke: Klick aufs Symbol = stumm, Pfeiltasten/Mausrad/Balken = lauter/leiser
+            // volume: click on the icon = mute, arrow keys/mouse wheel/bar = louder/quieter
             IconButton {
                 id: volButton
                 property real before: win.defaultVolume
@@ -231,7 +233,7 @@ Window {
                     color: win.line
                     Rectangle { width: parent.width * player.volume / 100; height: parent.height; radius: 2; color: win.accent }
                 }
-                Rectangle {   // Griff nur beim Bedienen, sonst bleibt die Zeile ruhig
+                Rectangle {   // handle only while in use, otherwise the row stays calm
                     x: parent.width * player.volume / 100 - width / 2
                     anchors.verticalCenter: parent.verticalCenter
                     width: 10; height: 10; radius: 5
@@ -242,7 +244,7 @@ Window {
                     id: volArea
                     anchors.fill: parent
                     hoverEnabled: true
-                    preventStealing: true   // sonst verschiebt das Ziehen die ganze Karte
+                    preventStealing: true   // otherwise dragging would move the whole card
                     cursorShape: Qt.PointingHandCursor
                     onPressed: m => win.setVolume(100 * m.x / width)
                     onPositionChanged: m => { if (pressed) win.setVolume(100 * m.x / width) }
@@ -265,7 +267,7 @@ Window {
             }
         }
 
-        // ---------- Zeitleiste: vergangen | Fortschritt | Gesamtlänge ----------
+        // ---------- timeline: elapsed | progress | total length ----------
         Item {
             id: timeline
             anchors.left: coverDivider.left
@@ -276,12 +278,12 @@ Window {
 
             Text {
                 id: elapsed
-                width: 58   // feste Breite: "Loading …", "0:00" und "1:00:00" verschieben den Balken nicht
+                width: 58   // fixed width: "Loading …", "0:00" and "1:00:00" don't shift the bar
                 anchors.verticalCenter: parent.verticalCenter
                 text: player.loading ? tr.loading : player.available ? win.fmt(player.position) : ""
                 color: win.fg; opacity: 0.75
                 font.pixelSize: 11
-                font.features: { "tnum": 1 }   // gleich breite Ziffern, damit die Zeit nicht zittert
+                font.features: { "tnum": 1 }   // equal-width digits so the time doesn't jitter
             }
             Item {
                 id: bar
@@ -295,7 +297,7 @@ Window {
                     color: win.line
                     Rectangle { width: parent.width * bar.frac; height: parent.height; radius: 2; color: win.accent }
                 }
-                Rectangle {   // Griff zeigt die Stelle, an der gerade gespielt wird
+                Rectangle {   // the handle marks the current playback position
                     x: bar.width * bar.frac - width / 2
                     anchors.verticalCenter: parent.verticalCenter
                     width: seekArea.containsMouse ? 11 : 9; height: width; radius: width / 2
@@ -324,7 +326,7 @@ Window {
         }
     }
 
-    // ---------- Bibliothek: Suche, Playlists, Lieblingssongs, Verlauf ----------
+    // ---------- library: search, playlists, liked songs, history ----------
     Rectangle {
         id: panel
         width: 400
@@ -352,8 +354,8 @@ Window {
             }
         }
 
-        // Zeigt die Maus kurz auf ein Lied, Adresse schon holen: bis zum Klick ist sie meist fertig.
-        // Die Verzögerung verhindert Anfragen für jede Zeile, über die die Maus nur hinwegfährt.
+        // When the mouse rests on a track, fetch its URL already: by the click it is usually ready.
+        // The delay avoids requests for every row the mouse merely passes over.
         Timer {
             id: warmTimer
             property string videoId
@@ -389,19 +391,49 @@ Window {
                 Keys.onEscapePressed: win.toggleLibrary(false)
             }
 
-            Row {
-                spacing: 16
-                Repeater {
-                    model: tr.tabs
-                    Text {
-                        required property string modelData
-                        required property int index
-                        text: modelData
-                        color: win.tab === index ? win.accent : win.fg
-                        opacity: win.tab === index ? 1 : 0.7
-                        font.pixelSize: 13
-                        font.weight: win.tab === index ? Font.Bold : Font.Normal
-                        MouseArea { anchors.fill: parent; anchors.margins: -6; cursorShape: Qt.PointingHandCursor; onClicked: panel.openTab(parent.index) }
+            Item {
+                width: parent.width
+                height: tabs.height
+                Row {
+                    id: tabs
+                    spacing: 16
+                    Repeater {
+                        model: tr.tabs
+                        Text {
+                            required property string modelData
+                            required property int index
+                            text: modelData
+                            color: win.tab === index ? win.accent : win.fg
+                            opacity: win.tab === index ? 1 : 0.7
+                            font.pixelSize: 13
+                            font.weight: win.tab === index ? Font.Bold : Font.Normal
+                            MouseArea { anchors.fill: parent; anchors.margins: -6; cursorShape: Qt.PointingHandCursor; onClicked: panel.openTab(parent.index) }
+                        }
+                    }
+                }
+                // language switch: DE | EN, takes effect at once and is saved
+                Row {
+                    anchors.right: parent.right
+                    spacing: 6
+                    Repeater {
+                        model: [{ code: "de", label: "DE", name: "Deutsch" }, { code: "en", label: "EN", name: "English" }]
+                        Text {
+                            required property var modelData
+                            readonly property bool active: language.code === modelData.code
+                            text: modelData.label
+                            color: active ? win.accent : win.fg
+                            opacity: active ? 1 : 0.6
+                            font.pixelSize: 12
+                            font.weight: active ? Font.Bold : Font.Normal
+                            Accessible.role: Accessible.RadioButton
+                            Accessible.name: modelData.name
+                            Accessible.checked: active
+                            MouseArea {
+                                anchors.fill: parent; anchors.margins: -5
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: { saved.uiLanguage = parent.modelData.code; language.set(parent.modelData.code) }
+                            }
+                        }
                     }
                 }
             }
@@ -410,7 +442,7 @@ Window {
                 visible: win.album !== ""
                 width: parent.width
                 text: tr.back + "   ·   " + win.album
-                textFormat: Text.PlainText   // Fremddaten: kein HTML auswerten
+                textFormat: Text.PlainText   // external data: never interpret HTML
                 color: win.soft
                 elide: Text.ElideRight
                 font.pixelSize: 13
@@ -422,7 +454,7 @@ Window {
                 visible: text !== ""
                 width: parent.width
                 text: library.status
-                textFormat: Text.PlainText   // Fremddaten: kein HTML auswerten
+                textFormat: Text.PlainText   // external data: never interpret HTML
                 color: win.soft
                 wrapMode: Text.Wrap
                 font.pixelSize: 13
@@ -441,7 +473,7 @@ Window {
                     id: row
                     required property var modelData
                     required property int index
-                    // läuft gerade (oder ist pausiert): markieren, Klick startet es nicht neu
+                    // playing (or paused): highlight it, a click does not restart it
                     readonly property bool current: row.modelData.kind === "track" && player.available && row.modelData.videoId === player.videoId
                     width: results.width
                     height: 54
@@ -462,7 +494,7 @@ Window {
                         anchors.left: thumb.right; anchors.leftMargin: 10
                         anchors.right: dur.left; anchors.rightMargin: 8
                         anchors.verticalCenter: parent.verticalCenter
-                        z: 1   // Album-Klick auf der Künstlerzeile liegt über dem Abspiel-Klick der Zeile
+                        z: 1   // the album click on the artist line lies above the row's play click
                         Text {
                             width: parent.width; text: row.modelData.title; elide: Text.ElideRight; font.pixelSize: 14; textFormat: Text.PlainText
                             color: row.current ? win.accent : win.fg
@@ -480,7 +512,7 @@ Window {
                                 enabled: artistLine.link
                                 hoverEnabled: true
                                 cursorShape: Qt.PointingHandCursor
-                                onClicked: {   // Album dieses Lieds öffnen
+                                onClicked: {   // open this track's album
                                     win.autoplay = false
                                     win.album = row.modelData.album || row.modelData.artist
                                     library.openAlbum(row.modelData.albumId)
@@ -512,10 +544,10 @@ Window {
                         }
                         onClicked: {
                             if (row.modelData.kind === "playlist") {
-                                win.autoplay = true   // Playlist öffnen und gleich ab dem ersten Lied spielen
+                                win.autoplay = true   // open the playlist and play from the first track right away
                                 library.openPlaylist(row.modelData.id)
                             } else if (row.current) {
-                                if (!player.playing) player.playPause()   // pausiert: weiterspielen statt neu starten
+                                if (!player.playing) player.playPause()   // paused: resume instead of restarting
                             } else {
                                 player.play(library.items, row.index, library.radio)
                             }
@@ -526,15 +558,15 @@ Window {
         }
     }
 
-    // Taste mit Symbol: Maus, Tastatur (Tab, Enter, Leertaste) und Bildschirmleser
+    // Icon button: mouse, keyboard (Tab, Enter, Space) and screen readers
     component IconButton: Item {
         id: btn
         property string icon
         property string base: win.icons
-        property string label            // Name für Bildschirmleser
-        property bool round: false       // gefüllter Kreis: nur die Hauptaktion Abspielen/Pause
-        property bool usable: true       // false = gerade nicht bedienbar (nichts geladen)
-        property bool checkable: false   // Umschalter (z. B. Anheften)
+        property string label            // name for screen readers
+        property bool round: false       // filled circle: only for the main play/pause action
+        property bool usable: true       // false = not usable right now (nothing loaded)
+        property bool checkable: false   // toggle (e.g. pin)
         property bool checked: false
         signal clicked
         width: round ? 36 : 28; height: width
@@ -548,13 +580,13 @@ Window {
         Keys.onEnterPressed: if (usable) clicked()
         Keys.onSpacePressed: if (usable) clicked()
 
-        Rectangle {   // Kreis: Hauptaktion immer, Umschalter nur wenn eingeschaltet
+        Rectangle {   // circle: always for the main action, for toggles only when on
             anchors.fill: parent
             radius: width / 2
             visible: btn.round || btn.checked
             color: win.tint(win.accent, !btn.usable ? 0.12 : hover.pressed ? 0.5 : hover.containsMouse ? 0.4 : 0.28)
         }
-        Rectangle {   // Fokusrahmen für Tastaturbedienung
+        Rectangle {   // focus ring for keyboard use
             anchors.fill: parent
             anchors.margins: -2
             radius: width / 2

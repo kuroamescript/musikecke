@@ -1,4 +1,4 @@
-"""YouTube Music: Anmeldung über die Browser-Cookies, Suche, Playlists, Lieblingssongs, Verlauf."""
+"""YouTube Music: login via browser cookies, search, playlists, liked songs, history."""
 import os
 import re
 import threading
@@ -9,21 +9,21 @@ from PyQt6.QtCore import QObject, pyqtProperty, pyqtSignal, pyqtSlot
 from i18n import TEXT
 
 CACHE = Path.home() / ".cache" / "musikecke"
-# Browser, in dem man bei YouTube Music angemeldet ist (Name wie bei yt-dlp --cookies-from-browser).
-# Die Cookies werden bei Bedarf frisch gelesen und nie auf die Platte geschrieben: YouTube tauscht sie
-# im laufenden Browser regelmäßig aus, eine einmal exportierte Kopie wird dann ungültig.
+# Browser you are logged in to YouTube Music with (name as in yt-dlp --cookies-from-browser).
+# Cookies are read fresh when needed and never written to disk: YouTube rotates them in the
+# running browser, so an exported copy stops working after a while.
 BROWSER = os.environ.get("MUSIKECKE_BROWSER", "chromium")
 
 
 def cookie_header():
-    """YouTube-Cookies aus dem Browser als Cookie-Header."""
+    """YouTube cookies from the browser as a Cookie header."""
     from yt_dlp.cookies import extract_cookies_from_browser
     return "; ".join(f"{c.name}={c.value}" for c in extract_cookies_from_browser(BROWSER) if _is_youtube(c.domain))
 
 
 def _is_youtube(domain):
     d = domain.lstrip(".")
-    return d == "youtube.com" or d.endswith(".youtube.com")  # nicht "notyoutube.com"
+    return d == "youtube.com" or d.endswith(".youtube.com")  # not "notyoutube.com"
 
 
 def big(url):
@@ -41,7 +41,7 @@ def seconds(t):
 
 
 def track(t):
-    """ytmusicapi-Lied → einheitliches dict für Player und QML."""
+    """ytmusicapi track → uniform dict for the player and QML."""
     thumbs = t.get("thumbnails") or t.get("thumbnail") or []
     album = t.get("album")
     return {
@@ -76,13 +76,13 @@ class Library(QObject):
     items = pyqtProperty(list, lambda s: s._items, notify=changed)
     status = pyqtProperty(str, lambda s: s._status, notify=changed)
     busy = pyqtProperty(bool, lambda s: s._busy, notify=changed)
-    radio = pyqtProperty(bool, lambda s: s._radio, notify=changed)  # Suchtreffer: Klick startet Radio
+    radio = pyqtProperty(bool, lambda s: s._radio, notify=changed)  # search results: a click starts a radio
 
     def api(self):
         with self._lock:
             if self._api is None:
                 from ytmusicapi import YTMusic
-                # "authorization" nur damit ytmusicapi Browser-Anmeldung erkennt; es berechnet den Wert je Anfrage neu
+                # "authorization" only makes ytmusicapi detect a browser login; it computes the value per request
                 self._api = YTMusic(auth={"cookie": cookie_header(), "x-goog-authuser": "0",
                                           "authorization": "SAPISIDHASH 0", "origin": "https://music.youtube.com"})
             return self._api
@@ -98,16 +98,16 @@ class Library(QObject):
                 items, status = work(self.api()), ""
                 if not items:
                     status = TEXT["nothingFound"]
-            except Exception as e:  # Netz/Anmeldung kaputt: im Feld anzeigen statt abstürzen
+            except Exception as e:  # network or login broken: show it in the list instead of crashing
                 print("musikecke: library request failed:", repr(e), flush=True)
                 with self._lock:
-                    self._api = None  # nächster Abruf meldet sich mit frischen Browser-Cookies neu an
+                    self._api = None  # the next request logs in again with fresh browser cookies
                 items, status = [], TEXT["error"].format((str(e).splitlines() or [TEXT["unknown"]])[0][:120])
             self._done.emit(job, items, status, radio)
         threading.Thread(target=go, daemon=True).start()
 
     def _apply(self, job, items, status, radio):
-        if job == self._job:  # nur das zuletzt angeforderte Ergebnis zeigen
+        if job == self._job:  # only show the most recently requested result
             self._items, self._status, self._radio, self._busy = items, status, radio, False
             self.changed.emit()
 
@@ -118,7 +118,7 @@ class Library(QObject):
 
     @pyqtSlot()
     def clear(self):
-        self._job += 1  # laufende Abrufe verwerfen
+        self._job += 1  # drop requests still running
         self._items, self._status, self._radio, self._busy = [], "", False, False
         self.changed.emit()
 
@@ -136,7 +136,7 @@ class Library(QObject):
             a = api.get_album(album_id)
             thumbs = a.get("thumbnails") or []
             cover = big(thumbs[-1]["url"]) if thumbs else ""
-            # Album-Lieder haben weder eigenes Cover noch Album-Verweis: vom Album übernehmen
+            # album tracks carry neither their own cover nor an album reference: take them from the album
             return [{**track(t), "cover": cover, "album": a.get("title", ""), "albumId": album_id}
                     for t in a["tracks"] if t.get("videoId")]
         self._run(work)
@@ -150,6 +150,6 @@ class Library(QObject):
         self._run(lambda api: [track(t) for t in api.get_history() if t.get("videoId")])
 
     def radio_after(self, video_id):
-        """Radio-Fortsetzung ab einem Lied (blockierend, im Hintergrund-Thread aufrufen)."""
+        """Radio continuation after a track (blocking, call from a background thread)."""
         data = self.api().get_watch_playlist(videoId=video_id, radio=True, limit=30)
         return [track(t) for t in data["tracks"] if t.get("videoId")]

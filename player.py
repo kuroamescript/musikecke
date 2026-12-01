@@ -1,11 +1,11 @@
-"""Eigener Player: YouTube-Music-Lieder über libmpv (nur Ton).
+"""The player: YouTube Music tracks through libmpv (audio only).
 
-Die Warteschlange (`_queue`) und die mpv-Playlist sind deckungsgleich: Eintrag i gehört zu Lied i.
-Jeder Eintrag startet als YouTube-Seite (mpv kann sie zur Not selbst mit yt-dlp öffnen) und wird
-gegen die direkte Audio-Adresse getauscht, sobald `stream.Resolver` sie geliefert hat.
-mpv-mpris meldet den Player am System an (Medientasten, Headset, Sperrbildschirm, Maskottchen).
+The queue (`_queue`) and the mpv playlist are aligned: entry i belongs to track i. Every entry
+starts as a YouTube page (mpv can open it with yt-dlp itself as a fallback) and is swapped for
+the direct audio URL as soon as `stream.Resolver` has delivered it.
+mpv-mpris registers the player with the system (media keys, headset, lock screen, Plasma widget).
 
-Alle Zustandsänderungen laufen im Qt-Hauptthread; Hintergrund-Threads melden sich nur per Signal.
+All state changes happen in the Qt main thread; background threads only report via signals.
 """
 import ctypes
 import ctypes.util
@@ -14,7 +14,7 @@ import threading
 import time
 from pathlib import Path
 
-# libmpv global laden, sonst findet das mpv-mpris-Plugin die mpv-Funktionen nicht
+# load libmpv globally, otherwise the mpv-mpris plugin cannot find the mpv functions
 ctypes.CDLL(ctypes.util.find_library("mpv"), mode=ctypes.RTLD_GLOBAL)
 import mpv  # noqa: E402
 from PyQt6.QtCore import QObject, QTimer, pyqtProperty, pyqtSignal, pyqtSlot  # noqa: E402
@@ -24,35 +24,35 @@ from stream import Resolver, watch_url  # noqa: E402
 from ytm import BROWSER  # noqa: E402
 
 MPRIS_PLUGIN = Path("/usr/lib/mpv-mpris/mpris.so")
-URL_TTL = 5 * 3600  # YouTube-Adressen laufen nach ~6 h ab; mit Puffer neu holen
+URL_TTL = 5 * 3600  # YouTube URLs expire after ~6 h; fetch new ones with some margin
 
 
 class Player(QObject):
     changed = pyqtSignal()
     positionChanged = pyqtSignal()
     volumeChanged = pyqtSignal()
-    _more = pyqtSignal(int, list)       # Generation der Warteschlange, weitere Radio-Lieder
-    _resolved = pyqtSignal(str, str)    # videoId, Audio-Adresse ("" = nicht auflösbar)
+    _more = pyqtSignal(int, list)       # queue generation, more radio tracks
+    _resolved = pyqtSignal(str, str)    # videoId, audio URL ("" = could not be resolved)
     _failed = pyqtSignal()
 
     def __init__(self, library, resolver=None):
         super().__init__()
         self._lib = library
-        # Rückfall, wenn die eigene Auflösung scheitert: mpv öffnet die YouTube-Seite selbst
+        # fallback when our own resolving fails: mpv opens the YouTube page itself
         opts = {"video": False, "ytdl": True, "ytdl_format": "bestaudio/best", "ytdl_raw_options": f"cookies-from-browser={BROWSER}",
-                # Puffer für Ton statt Video (Standard 150 + 50 MiB): ein ganzes Lied (~20 MiB) passt weiter hinein
+                # buffer sized for audio, not video (default 150 + 50 MiB): a whole track (~20 MiB) still fits
                 "demuxer_max_bytes": "32MiB", "demuxer_max_back_bytes": "16MiB"}
         if MPRIS_PLUGIN.exists():
             opts["scripts"] = str(MPRIS_PLUGIN)
-        locale.setlocale(locale.LC_NUMERIC, "C")  # libmpv verweigert sonst den Start (Qt setzt de_DE)
+        locale.setlocale(locale.LC_NUMERIC, "C")  # libmpv refuses to start otherwise (Qt sets the system locale)
         self._mpv = mpv.MPV(**opts)
 
         self._queue, self._index, self._radio = [], -1, False
-        self._generation, self._fetching = 0, False  # Generation: verwirft Radio-Ergebnisse alter Listen
+        self._generation, self._fetching = 0, False  # generation: drops radio results of old lists
         self._playing, self._loading, self._pos, self._volume, self._error = False, False, 0.0, None, ""
-        self._pending = None            # videoId des gewählten Lieds, dessen Adresse noch geholt wird
-        self._urls = {}                 # videoId → (Adresse, Zeitpunkt)
-        self._resolving = set()         # videoIds, die gerade aufgelöst werden
+        self._pending = None            # videoId of the chosen track whose URL is still being fetched
+        self._urls = {}                 # videoId → (URL, time)
+        self._resolving = set()         # videoIds currently being resolved
         self._resolver = resolver or Resolver()
 
         self._more.connect(self._append)
@@ -60,7 +60,7 @@ class Player(QObject):
         self._failed.connect(self._on_failed)
 
         @self._mpv.event_callback("end-file")
-        def _ended(event):  # läuft im mpv-Thread: nur das Signal schicken
+        def _ended(event):  # runs in the mpv thread: only send the signal
             if event.data.reason == mpv.MpvEventEndFile.ERROR:
                 self._failed.emit()
         QTimer(self, interval=200, timeout=self._poll).start()
@@ -68,14 +68,14 @@ class Player(QObject):
     def shutdown(self):
         self._mpv.terminate()
 
-    # ---------- Zustand für QML ----------
+    # ---------- state for QML ----------
     def _cur(self, key, default=""):
         return self._queue[self._index][key] if 0 <= self._index < len(self._queue) else default
 
     available = pyqtProperty(bool, lambda s: 0 <= s._index < len(s._queue), notify=changed)
     playing = pyqtProperty(bool, lambda s: s._playing or s._pending is not None, notify=changed)
-    loading = pyqtProperty(bool, lambda s: s._loading or s._pending is not None, notify=changed)  # gewählt, noch kein Ton
-    error = pyqtProperty(str, lambda s: s._error, notify=changed)  # "" = alles gut
+    loading = pyqtProperty(bool, lambda s: s._loading or s._pending is not None, notify=changed)  # chosen, no sound yet
+    error = pyqtProperty(str, lambda s: s._error, notify=changed)  # "" = all good
     title = pyqtProperty(str, lambda s: s._cur("title"), notify=changed)
     artist = pyqtProperty(str, lambda s: s._cur("artist"), notify=changed)
     album = pyqtProperty(str, lambda s: s._cur("album"), notify=changed)
@@ -94,12 +94,12 @@ class Player(QObject):
     volume = pyqtProperty(float, lambda s: s._mpv.volume, _set_volume, notify=volumeChanged)  # 0–100
 
     def _poll(self):
-        """mpv-Zustand übernehmen, auch Änderungen von außen (Liedende, Medientasten, Lautstärke)."""
+        """Take over mpv's state, including changes from outside (track end, media keys, volume)."""
         m = self._mpv
         if m.volume != self._volume:
             self._volume = m.volume
             self.volumeChanged.emit()
-        if self._pending is not None:  # gewähltes Lied lädt noch: Anzeige bleibt beim neuen Titel
+        if self._pending is not None:  # chosen track is still loading: the display stays on the new title
             return
         idx = m.playlist_pos if m.playlist_pos is not None else -1
         playing = idx >= 0 and not m.pause and not m.idle_active
@@ -111,7 +111,7 @@ class Player(QObject):
             self.changed.emit()
             if new_track:
                 self._after_track_change()
-        if self._error and time_pos:  # das nächste Lied spielt: Fehlermeldung hat sich erledigt
+        if self._error and time_pos:  # the next track is playing: the error message is resolved
             self._error = ""
             self.changed.emit()
         pos = time_pos or 0.0
@@ -120,14 +120,14 @@ class Player(QObject):
             self.positionChanged.emit()
 
     def _on_failed(self):
-        # Kein Titel in der Meldung: mpv springt sofort weiter, der Index zeigt dann schon aufs nächste Lied
+        # no title in the message: mpv moves on at once, so the index already points to the next track
         self._error = TEXT["unplayable"]
         self.changed.emit()
 
-    # ---------- Liedwechsel: ein Weg für Klick, Weiter, Zurück ----------
+    # ---------- switching tracks: one path for click, next, previous ----------
     def _jump(self, i):
-        """Lied i starten. Ist seine Adresse noch nicht da, verstummt das alte Lied und die Anzeige
-        zeigt das neue als ladend, bis `_on_resolved` es startet."""
+        """Start track i. If its URL is not known yet, the old track goes quiet and the display
+        shows the new one as loading until `_on_resolved` starts it."""
         vid = self._queue[i]["videoId"]
         self._index, self._error, self._pos = i, "", 0.0
         self.positionChanged.emit()
@@ -138,13 +138,13 @@ class Player(QObject):
         else:
             self._pending = vid
             self._mpv.pause = True
-            self._resolving.add(vid)  # eilig, auch wenn es schon im Vorladen steckt: dort wartet es evtl. lange
+            self._resolving.add(vid)  # urgent even if it is already being prefetched: that may take a while
             self._resolver.submit(vid, self._resolved.emit, urgent=True)
         self.changed.emit()
 
     def _start(self, i):
         hit = self._urls.get(self._queue[i]["videoId"])
-        if hit and self._queue[i].get("url") != hit[0]:  # z. B. dasselbe Lied mit abgelaufener Adresse
+        if hit and self._queue[i].get("url") != hit[0]:  # e.g. the same track with an expired URL
             self._swap(i, hit)
         self._mpv.playlist_pos = i
         self._mpv.pause = False
@@ -154,39 +154,39 @@ class Player(QObject):
         self._prefetch()
         self._maybe_more()
 
-    # ---------- Adressen ----------
+    # ---------- URLs ----------
     def _fresh(self, vid):
         hit = self._urls.get(vid)
         return hit is not None and time.time() - hit[1] < URL_TTL
 
     def _prefetch(self):
-        """Nachbarn vorab auflösen, damit Weiter und Zurück sofort gehen."""
+        """Resolve the neighbours ahead of time so next and previous are instant."""
         for i in (self._index + 1, self._index - 1):
             if 0 <= i < len(self._queue):
                 self.warm(self._queue[i]["videoId"])
 
     @pyqtSlot(str)
     def warm(self, video_id):
-        """Adresse im Hintergrund holen, z. B. wenn die Maus in der Bibliothek auf ein Lied zeigt."""
+        """Fetch the URL in the background, e.g. when the mouse rests on a track in the library."""
         if not self._fresh(video_id) and video_id not in self._resolving:
             self._resolving.add(video_id)
             self._resolver.submit(video_id, self._resolved.emit)
 
     def _on_resolved(self, vid, url):
         self._resolving.discard(vid)
-        if url and not self._fresh(vid):  # bei doppelter Auflösung (eilig + Vorladen) gilt die erste
+        if url and not self._fresh(vid):  # if resolved twice (urgent + prefetch), the first one wins
             now = time.time()
             self._urls = {k: v for k, v in self._urls.items() if now - v[1] < URL_TTL}
             self._urls[vid] = (url, now)
             self._apply_urls()
-        if vid == self._pending:  # ohne Adresse bleibt der Eintrag die YouTube-Seite: mpv löst selbst auf
+        if vid == self._pending:  # without a URL the entry stays a YouTube page: mpv resolves it itself
             self._pending = None
             self._start(self._index)
             self.changed.emit()
 
     def _apply_urls(self):
-        """Bekannte Adressen in die mpv-Playlist eintragen, in einem Durchlauf und nur wo nötig.
-        Das laufende Lied wird nie getauscht (mpv würde es neu starten)."""
+        """Put known URLs into the mpv playlist, in one pass and only where needed.
+        The playing track is never swapped (mpv would restart it)."""
         current = self._mpv.playlist_pos
         for i, t in enumerate(self._queue):
             hit = self._urls.get(t["videoId"])
@@ -196,29 +196,29 @@ class Player(QObject):
     def _swap(self, i, hit):
         t = self._queue[i]
         self._mpv.loadfile(hit[0], "insert-at", i, force_media_title=_title(t))
-        self._mpv.playlist_remove(i + 1)  # Einfügen + Entfernen: Playlist bleibt deckungsgleich
+        self._mpv.playlist_remove(i + 1)  # insert + remove: the playlist stays aligned
         t["url"], t["url_at"] = hit
 
     def _current_expired(self):
         t = self._queue[self._index] if 0 <= self._index < len(self._queue) else {}
         return "url_at" in t and time.time() - t["url_at"] > URL_TTL
 
-    # ---------- Warteschlange ----------
+    # ---------- queue ----------
     def _load(self, tracks):
-        for t in tracks:  # "append" reiht nur ein, gestartet wird über _jump/_start
+        for t in tracks:  # "append" only queues; starting goes through _jump/_start
             self._mpv.loadfile(watch_url(t["videoId"]), "append", force_media_title=_title(t))
 
     @pyqtSlot(list, int, bool)
     def play(self, items, index, radio):
-        """Lied items[index] abspielen, danach die übrigen Lieder der Liste.
-        radio=True: nur dieses Lied + passendes Radio danach."""
+        """Play items[index], then the remaining tracks of the list.
+        radio=True: only this track, followed by a matching radio."""
         if not 0 <= index < len(items) or items[index].get("kind") != "track":
             return
         chosen = dict(items[index])
         if radio:
             tracks, index = [chosen], 0
         else:
-            index = sum(1 for t in items[:index] if t.get("kind") == "track")  # Index nach dem Filtern
+            index = sum(1 for t in items[:index] if t.get("kind") == "track")  # index after filtering
             tracks = [dict(t) for t in items if t.get("kind") == "track"]
         print(f"musikecke: playing {len(tracks)} track(s) from #{index + 1}, radio={radio}", flush=True)
         self._queue, self._radio = tracks, radio
@@ -226,11 +226,11 @@ class Player(QObject):
         self._fetching = False
         self._mpv.stop()
         self._load(tracks)
-        self._apply_urls()  # schon aufgelöste Lieder sofort direkt eintragen
+        self._apply_urls()  # put already resolved tracks in directly
         self._jump(index)
 
     def _maybe_more(self):
-        """Am Ende einer Radio-Warteschlange: weitere Lieder holen."""
+        """Near the end of a radio queue: fetch more tracks."""
         if not self._radio or self._fetching or self._index < len(self._queue) - 2:
             return
         self._fetching = True
@@ -247,7 +247,7 @@ class Player(QObject):
         threading.Thread(target=go, daemon=True).start()
 
     def _append(self, generation, tracks):
-        if generation != self._generation:  # inzwischen andere Liste gewählt: Radio gehört nicht dazu
+        if generation != self._generation:  # another list was chosen meanwhile: this radio doesn't belong to it
             return
         self._fetching = False
         self._queue += tracks
@@ -255,11 +255,11 @@ class Player(QObject):
         self._apply_urls()
         self._prefetch()
 
-    # ---------- Tasten ----------
+    # ---------- buttons ----------
     def _seek(self, seconds):
         try:
             self._mpv.seek(seconds, "absolute")
-        except SystemError:  # Lied lädt noch und ist nicht spulbar: Klick einfach ignorieren
+        except SystemError:  # track still loading and not seekable: ignore the click
             pass
 
     @pyqtSlot()
@@ -271,11 +271,11 @@ class Player(QObject):
 
     @pyqtSlot()
     def playPause(self):
-        if self._pending is not None:  # lädt noch: Pause bricht das Laden ab
+        if self._pending is not None:  # still loading: pause cancels the loading
             self._pending = None
             self.changed.emit()
-        elif self._mpv.pause and self._current_expired():  # nach langer Pause: Adresse neu holen
-            self._jump(self._index)  # shortcut: beginnt das Lied von vorn; Stelle merken, falls es stört
+        elif self._mpv.pause and self._current_expired():  # after a long pause: fetch a new URL
+            self._jump(self._index)  # shortcut: restarts the track from the beginning; remember the position if that bothers
         else:
             self._mpv.pause = not self._mpv.pause
 
@@ -291,7 +291,7 @@ class Player(QObject):
 
 
 def _title(t):
-    """Titel für mpv-mpris (sonst stünde dort nur die Adresse); %Bytes%-Form, weil python-mpv
-    Optionen mit Kommas trennt und Künstlerlisten Kommas enthalten."""
+    """Title for mpv-mpris (otherwise it would only show the URL); %bytes% form because python-mpv
+    separates options with commas and artist lists contain commas."""
     name = f"{t['artist']} – {t['title']}"
     return f"%{len(name.encode())}%{name}"

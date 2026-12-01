@@ -1,8 +1,8 @@
-"""Audio-Adressen für YouTube-Music-Lieder: yt-dlp im eigenen Prozess, warm gehalten.
+"""Audio URLs for YouTube Music tracks: yt-dlp in-process, kept warm.
 
-mpv könnte yt-dlp selbst starten, braucht dafür aber pro Lied einen neuen Prozess und fragt
-mehrere YouTube-Clients ab (gemessen 5-19 s). Hier laufen dauerhafte Threads mit je einer
-yt-dlp-Instanz und nur dem TV-Client (gemessen ~3 s, gleiche Premium-Qualität).
+mpv could start yt-dlp itself, but that spawns a new process per track and queries several
+YouTube clients (measured 5-19 s). Here long-lived threads each keep one yt-dlp instance and
+use only the TV client (measured ~3 s, same Premium quality).
 """
 import queue
 import threading
@@ -16,11 +16,11 @@ OPTIONS = {
     "quiet": True,
     "no_warnings": True,
     "format": "bestaudio/best",
-    "cookiesfrombrowser": (BROWSER,),  # frisch aus dem Browser, siehe ytm.BROWSER
-    # ein Client ohne Webseite und Client-Konfiguration: spart drei Anfragen pro Lied
+    "cookiesfrombrowser": (BROWSER,),  # fresh from the browser, see ytm.BROWSER
+    # one client, no webpage and no client config: saves three requests per track
     "extractor_args": {"youtube": {"player_client": ["tv"], "player_skip": ["webpage", "configs"]}},
 }
-MAX_WAIT = 15  # Sekunden; ohne Premium verlangt YouTube vor manchen Liedern eine Werbe-Wartezeit
+MAX_WAIT = 15  # seconds; without Premium YouTube asks for an ad wait before some tracks
 
 
 def watch_url(video_id):
@@ -28,12 +28,12 @@ def watch_url(video_id):
 
 
 class Resolver:
-    """Löst Video-IDs im Hintergrund auf und meldet done(video_id, url); url == "" heißt
-    nicht auflösbar (der Aufrufer fällt dann auf mpvs eigenes yt-dlp zurück).
+    """Resolves video IDs in the background and reports done(video_id, url); url == "" means
+    it could not be resolved (the caller then falls back to mpv's own yt-dlp).
 
-    Zwei Spuren: Eilige Aufträge (das gewählte Lied) haben einen eigenen Thread und warten nie
-    hinter dem Vorladen. Vorladen nimmt den neuesten Auftrag zuerst, weil ältere (Maus schon
-    weitergezogen) meist nicht mehr gebraucht werden.
+    Two lanes: urgent jobs (the chosen track) have their own thread and never wait behind
+    prefetching. Prefetching takes the newest job first, because older ones (the mouse has
+    already moved on) are usually no longer needed.
     """
 
     def __init__(self):
@@ -47,11 +47,11 @@ class Resolver:
 
     @staticmethod
     def _run(jobs):
-        ydl = _new_ydl()  # eine Instanz je Thread: YoutubeDL ist nicht threadsicher
+        ydl = _new_ydl()  # one instance per thread: YoutubeDL is not thread-safe
         while True:
             video_id, done = jobs.get()
             url = _resolve(ydl, video_id)
-            if not url:  # oft hat YouTube die Anmeldung erneuert: mit frisch gelesenen Cookies nochmal
+            if not url:  # YouTube has often rotated the login: try again with freshly read cookies
                 ydl = _new_ydl()
                 url = _resolve(ydl, video_id)
             done(video_id, url)
@@ -59,18 +59,18 @@ class Resolver:
 
 def _new_ydl():
     ydl = yt_dlp.YoutubeDL(OPTIONS)
-    ydl.cookiejar  # Cookies jetzt lesen (~3 s), nicht erst beim ersten Lied
+    ydl.cookiejar  # read the cookies now (~3 s), not on the first track
     return ydl
 
 
 def _resolve(ydl, video_id):
     try:
         info = ydl.extract_info(watch_url(video_id), download=False)
-    except Exception as e:  # Netz, YouTube-Änderung, gesperrtes Lied: den Thread nie verlieren
+    except Exception as e:  # network, YouTube change, blocked track: never lose the thread
         print("musikecke: could not resolve", video_id, repr(e), flush=True)
         return ""
     wait = (info.get("available_at") or 0) - time.time()
-    if wait > MAX_WAIT:  # so lange soll kein Thread blockieren; mpv versucht es dann selbst
+    if wait > MAX_WAIT:  # no thread should block that long; mpv then tries on its own
         return ""
-    time.sleep(max(0.0, wait))  # vor diesem Zeitpunkt liefert YouTube 403
+    time.sleep(max(0.0, wait))  # YouTube answers 403 before this point in time
     return info["url"]

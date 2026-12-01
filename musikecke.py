@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
-"""Musikecke: eigener YouTube-Music-Player als animierte Ecke auf dem Desktop."""
+"""Musikecke: a YouTube Music player that lives on the desktop as a small card."""
 import fcntl
 import os
 import sys
 import traceback
 from pathlib import Path
 
-os.environ["QT_WAYLAND_SHELL_INTEGRATION"] = "layer-shell"  # muss vor QGuiApplication stehen
-os.environ["QT_QUICK_CONTROLS_STYLE"] = "Basic"  # eigenes Aussehen fürs Suchfeld
+os.environ["QT_WAYLAND_SHELL_INTEGRATION"] = "layer-shell"  # must be set before QGuiApplication
+os.environ["QT_QUICK_CONTROLS_STYLE"] = "Basic"  # own look for the search field
 
 from PyQt6.QtCore import QObject, QRectF, QUrl, pyqtSlot
 from PyQt6.QtGui import QGuiApplication, QRegion
 from PyQt6.QtQml import QQmlApplicationEngine
 
-from i18n import TEXT
+from i18n import Language
 from player import Player
 from ytm import CACHE, Library
 
@@ -21,8 +21,8 @@ HERE = Path(__file__).resolve().parent
 
 
 class Shell(QObject):
-    """Die Fläche ist bildschirmgroß; ohne Eingabe-Region nähme sie unter Wayland auch die Klicks
-    auf freie Stellen und der Desktop darunter bekäme keine mehr."""
+    """The surface covers the whole screen. Without an input region it would also take clicks on
+    empty areas under Wayland, and the desktop below would get none."""
 
     def __init__(self, engine):
         super().__init__()
@@ -43,7 +43,7 @@ def main():
     except BlockingIOError:
         sys.exit("musikecke is already running.")
 
-    # Fehler in Slots nur protokollieren; PyQt6 bricht sonst das ganze Programm ab
+    # Only log errors in slots; PyQt6 would otherwise abort the whole program
     sys.excepthook = lambda *exc: traceback.print_exception(*exc)
     app = QGuiApplication(sys.argv)
     app.setApplicationName("musikecke")
@@ -56,7 +56,8 @@ def main():
     ctx = engine.rootContext()
     ctx.setContextProperty("player", player)
     ctx.setContextProperty("library", library)
-    ctx.setContextProperty("tr", TEXT)
+    language = Language()
+    ctx.setContextProperty("language", language)
     shell = Shell(engine)
     ctx.setContextProperty("shell", shell)
     ctx.setContextProperty("screenName", os.environ.get("MUSIKECKE_SCREEN", "DP-1"))
